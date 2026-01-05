@@ -1,0 +1,10 @@
+# Design decisions
+
+| Problem | Choice and reason | Alternative and cost of the choice |
+| --- | --- | --- |
+| Deliver binary data in order | TCP provides reliable ordered bytes on both platforms. | UDP would need sequence numbers and loss recovery. TCP still needs framing and application-level resume. |
+| Find the receiver offline | Display active IPv4 addresses and type one manually. | Multicast discovery is simpler for users but can be blocked. Users must pick the right adapter. |
+| Open one inbound port | Use TCP 50505 so both commands agree without configuration. | A dynamic port avoids collisions but adds another argument. A busy port prevents startup. |
+| Prevent accidental sends | Generate an eight-digit code on each start. | Certificates or pairing keys would offer authentication but require key handling. The short code is visible on the wire. |
+| Distribute a single executable | C++17, native sockets, static C++ runtime on x86-64 Windows and Linux. | A framework could hide OS differences. Native wrappers require testing on each OS and static builds need rebuilding for security updates. |
+| Bound working memory | Read, hash and transmit at most 64 KiB per buffer. | One buffer per file would simplify small files but exhaust RAM. Smaller chunks incur more system calls. |

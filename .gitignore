@@ -1,0 +1,6 @@
+/lanfile
+/lanfile.exe
+/*.obj
+/*.o
+/received/
+__pycache__/
