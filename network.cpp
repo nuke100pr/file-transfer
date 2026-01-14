@@ -174,3 +174,44 @@ Socket acceptPeer(const Socket& listener) {
     setTimeouts(peer.get());
     return peer;
 }
+
+std::vector<std::pair<std::string, std::string>> localAddresses() {
+    std::vector<std::pair<std::string, std::string>> result;
+    auto add = [&](const std::string& label, sockaddr* address) {
+        if (!address || address->sa_family != AF_INET) return;
+        const auto& ip = reinterpret_cast<sockaddr_in*>(address)->sin_addr;
+        char text[INET_ADDRSTRLEN]{};
+        if (inet_ntop(AF_INET, &ip, text, sizeof text) &&
+            validAddress(text) && (ntohl(ip.s_addr) >> 24) != 127)
+            result.emplace_back(label, text);
+    };
+#ifdef _WIN32
+    ULONG size = 15000;
+    std::vector<unsigned char> storage(size);
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        storage.resize(size);
+        auto adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(storage.data());
+        ULONG rc = GetAdaptersAddresses(AF_INET, 0, nullptr, adapters, &size);
+        if (rc == ERROR_BUFFER_OVERFLOW) continue;
+        if (rc != NO_ERROR) break;
+        for (auto a = adapters; a; a = a->Next) {
+            if (a->OperStatus != IfOperStatusUp || a->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
+            char label[1024]{};
+            if (!WideCharToMultiByte(CP_UTF8, 0, a->FriendlyName, -1, label,
+                                     sizeof label, nullptr, nullptr)) continue;
+            for (auto u = a->FirstUnicastAddress; u; u = u->Next)
+                add(label, u->Address.lpSockaddr);
+        }
+        break;
+    }
+#else
+    ifaddrs* adapters = nullptr;
+    if (getifaddrs(&adapters) == 0) {
+        for (auto a = adapters; a; a = a->ifa_next)
+            if ((a->ifa_flags & IFF_UP) && !(a->ifa_flags & IFF_LOOPBACK))
+                add(a->ifa_name, a->ifa_addr);
+        freeifaddrs(adapters);
+    }
+#endif
+    return result;
+}
