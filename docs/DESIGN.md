@@ -8,3 +8,4 @@
 | Prevent accidental sends | Generate an eight-digit code on each start. | Certificates or pairing keys would offer authentication but require key handling. The short code is visible on the wire. |
 | Distribute a single executable | C++17, native sockets, static C++ runtime on x86-64 Windows and Linux. | A framework could hide OS differences. Native wrappers require testing on each OS and static builds need rebuilding for security updates. |
 | Bound working memory | Read, hash and transmit at most 64 KiB per buffer. | One buffer per file would simplify small files but exhaust RAM. Smaller chunks incur more system calls. |
+| Keep names portable | Validate one UTF-8 component of at most 255 bytes, including Windows device rules, before touching storage. | Sanitizing could silently merge different files. Rejection sometimes requires a rename on Linux. |
