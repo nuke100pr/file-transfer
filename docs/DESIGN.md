@@ -9,3 +9,4 @@
 | Distribute a single executable | C++17, native sockets, static C++ runtime on x86-64 Windows and Linux. | A framework could hide OS differences. Native wrappers require testing on each OS and static builds need rebuilding for security updates. |
 | Bound working memory | Read, hash and transmit at most 64 KiB per buffer. | One buffer per file would simplify small files but exhaust RAM. Smaller chunks incur more system calls. |
 | Keep names portable | Validate one UTF-8 component of at most 255 bytes, including Windows device rules, before touching storage. | Sanitizing could silently merge different files. Rejection sometimes requires a rename on Linux. |
+| Detect corrupt or stale bytes | Stream SHA-256 with a small self-contained FIPS 180-4 implementation, re-reading closed output. | OS crypto APIs vary. A custom implementation costs CPU and needs vector tests. An unkeyed hash cannot prove identity. |
