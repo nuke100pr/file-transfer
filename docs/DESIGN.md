@@ -10,3 +10,4 @@
 | Bound working memory | Read, hash and transmit at most 64 KiB per buffer. | One buffer per file would simplify small files but exhaust RAM. Smaller chunks incur more system calls. |
 | Keep names portable | Validate one UTF-8 component of at most 255 bytes, including Windows device rules, before touching storage. | Sanitizing could silently merge different files. Rejection sometimes requires a rename on Linux. |
 | Detect corrupt or stale bytes | Stream SHA-256 with a small self-contained FIPS 180-4 implementation, re-reading closed output. | OS crypto APIs vary. A custom implementation costs CPU and needs vector tests. An unkeyed hash cannot prove identity. |
+| Frame a portable stream | A fixed prefix, a byte-sized name length and explicit network-order integers are small and bounded. Greet before reading so overload is unambiguous. | Sending a native struct risks ABI differences. The greeting costs one round trip. |
