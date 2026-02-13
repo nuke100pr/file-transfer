@@ -4,7 +4,7 @@
 #include <memory>
 
 namespace fs = std::filesystem;
-using File = std::unique_ptr<FILE, decltype(&std::fclose)>;
+using File = std::unique_ptr<FILE, int (*)(FILE*)>;
 File openSource(const fs::path& path);
 uint64_t length(FILE* file);
 void seekTo(FILE* file, uint64_t offset);
