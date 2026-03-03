@@ -1,5 +1,6 @@
 #include "transfer.h"
 #include "storage.h"
+#include "progress.h"
 #include "filename.h"
 #include <algorithm>
 #include <iostream>
@@ -22,6 +23,8 @@ static void upload(const std::string& ip, const std::string& code, const Header&
     if (offset > header.size) throw std::runtime_error(reason(Status::badHeader));
     seekTo(input, offset);
     std::cout << "Sending from byte " << offset << std::endl;
+    Progress progress(header.name + ": Sending", offset, header.size);
+    if (offset == header.size) progress.update(offset);
     char buffer[chunkSize];
     uint64_t sent = 0;
     while (sent < header.size - offset) {
@@ -30,6 +33,7 @@ static void upload(const std::string& ip, const std::string& code, const Header&
             throw std::runtime_error("Source changed or read failed. Check the file and retry.");
         peer.sendAll(buffer, count);
         sent += count;
+        progress.update(offset + sent);
     }
     std::cout << "Sent " << sent << " bytes this connection\nWaiting for receiver verification" << std::endl;
     require(readReply(peer), Status::saved);

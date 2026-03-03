@@ -1,13 +1,10 @@
 #include "transfer.h"
 #include "storage.h"
+#include "progress.h"
 #include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <random>
-
-static void logLine(const std::string& message) {
-    std::cout << message << std::endl;
-}
 
 static std::string sessionCode() {
     std::random_device random;
@@ -71,12 +68,15 @@ static void receiveFile(const Socket& peer, const Header& header, const Storage&
 
     reply(peer, Status::ready, saved);
     logLine(name + ": Receiving from byte " + std::to_string(saved));
+    Progress progress(name + ": Receiving", saved, header.size);
+    if (saved == header.size) progress.update(saved);
     char buffer[chunkSize];
     while (saved < header.size) {
         int capacity = int(std::min<uint64_t>(chunkSize, header.size - saved));
         int n = peer.receiveSome(buffer, capacity);
         if (std::fwrite(buffer, 1, n, part.get()) != size_t(n)) throw Status::disk;
         saved += n;
+        progress.update(saved);
     }
     if (std::fclose(part.release())) throw Status::disk;
     logLine(name + ": Verifying");
