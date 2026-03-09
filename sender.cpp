@@ -3,7 +3,32 @@
 #include "progress.h"
 #include "filename.h"
 #include <algorithm>
+#include <atomic>
+#include <csignal>
+#include <thread>
 #include <iostream>
+
+using Clock = std::chrono::steady_clock;
+
+static std::atomic<bool> paused{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
+
+static void pauseTransfer(int) {
+    paused.store(true);
+}
+
+static void checkPause() {
+    if (paused.load())
+        throw std::runtime_error("Paused. Run the same send command again to resume.");
+}
+
+static void waitUntil(Clock::time_point deadline) {
+    while (Clock::now() < deadline) {
+        checkPause();
+        std::this_thread::sleep_until(std::min(deadline, Clock::now() + std::chrono::milliseconds(50)));
+    }
+    checkPause();
+}
 
 static void require(Status actual, Status expected) {
     if (actual != expected) throw std::runtime_error(reason(Status::badHeader));
@@ -12,8 +37,10 @@ static void require(Status actual, Status expected) {
 static void upload(const std::string& ip, const std::string& code, const Header& header, FILE* input) {
     auto peer = connectTo(ip);
     require(readReply(peer), Status::hello);
+    checkPause();
     sendHeader(peer, header, code);
     auto status = readReply(peer);
+    checkPause();
     if (status == Status::already) {
         std::cout << "Already received: " << header.name << std::endl;
         return;
@@ -28,6 +55,7 @@ static void upload(const std::string& ip, const std::string& code, const Header&
     char buffer[chunkSize];
     uint64_t sent = 0;
     while (sent < header.size - offset) {
+        checkPause();
         int count = int(std::min<uint64_t>(chunkSize, header.size - offset - sent));
         if (std::fread(buffer, 1, count, input) != size_t(count))
             throw std::runtime_error("Source changed or read failed. Check the file and retry.");
@@ -48,10 +76,26 @@ void sendFile(const std::string& ip, const std::string& code, const fs::path& pa
     auto size = fs::file_size(path);
     if (size > maxSize) throw std::runtime_error("File too large. Choose a smaller file.");
     auto modified = fs::last_write_time(path);
+    std::signal(SIGINT, pauseTransfer);
     std::cout << "Preparing " << name << std::endl;
     auto input = openSource(path);
-    Header header{name, size, hashFile(input.get())};
-    if (fs::file_size(path) != size || fs::last_write_time(path) != modified)
-        throw std::runtime_error("Source changed. Wait for writes to finish and retry.");
-    upload(ip, code, header, input.get());
+    Header header{name, size, hashFile(input.get(), checkPause)};
+    for (int attempt = 0; ; ++attempt) {
+        checkPause();
+        if (fs::file_size(path) != size || fs::last_write_time(path) != modified)
+            throw std::runtime_error("Source changed. Wait for writes to finish and retry.");
+        try {
+            // Each connection negotiates its own offset. Sent bytes may still be in TCP buffers.
+            upload(ip, code, header, input.get());
+            return;
+        } catch (const NetworkError& error) {
+            checkPause();
+            std::cerr << error.what() << std::endl;
+            if (attempt == 3)
+                throw std::runtime_error("Run the same command to resume. Use the new code if receive restarted.");
+            int delay = 1 << attempt;
+            std::cerr << "Retrying in " << delay << " s" << std::endl;
+            waitUntil(Clock::now() + std::chrono::seconds(delay));
+        }
+    }
 }
