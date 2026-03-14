@@ -101,6 +101,93 @@ class Transfer(unittest.TestCase):
         self.assertFalse(list(self.parts.iterdir()))
         self.assertEqual(list(self.out.iterdir()), [self.parts])
 
+    def seed_partial(self, name, data, prefix):
+        (self.root / name).write_bytes(data)
+        with connect() as peer:
+            self.assertEqual(request(peer, self.code, name.encode(), data), 2)
+            self.assertEqual(exact(peer, 8), bytes(8))
+            peer.sendall(data[:prefix])
+            peer.shutdown(socket.SHUT_WR)
+            self.assertEqual(peer.recv(1), b"")
+        return next(p for p in self.parts.iterdir() if p.stat().st_size == prefix)
+
+    def test_restart_and_corruption(self):
+        data = os.urandom(4 * 65536 + 3)
+        saved = 132911
+        part = self.seed_partial("resume", data, saved)
+        self.stop_receiver(self.server)
+        self.start_receiver()
+        log = self.send("resume")
+        self.assertIn(f"Sending from byte {saved}", log)
+        self.assertIn(f"Sent {len(data)-saved} bytes", log)
+        self.assertEqual((self.out / "resume").read_bytes(), data)
+        self.assertFalse(part.exists())
+        part = self.seed_partial("broken", data, saved)
+        with part.open("r+b") as f:
+            f.write(bytes([data[0] ^ 255]))
+        self.assertIn("Checksum failed", self.send("broken", success=False))
+        self.assertFalse(part.exists())
+        self.assertFalse((self.out / "broken").exists())
+        self.assertIn("Sending from byte 0", self.send("broken"))
+        self.assertEqual((self.out / "broken").read_bytes(), data)
+
+    def test_changed_source(self):
+        self.seed_partial("changed", b"abc", 1)
+        (self.root / "changed").write_bytes(b"def")
+        self.assertIn("Sending from byte 0", self.send("changed"))
+        self.assertEqual((self.out / "changed").read_bytes(), b"def")
+
+    @unittest.skipIf(os.name == "nt", "Unix link fixtures")
+    def test_partial_links(self):
+        part = self.seed_partial("unsafe", b"abc", 1)
+        outside = self.root / "outside"
+        outside.write_bytes(b"a")
+        part.unlink()
+        part.symlink_to(outside)
+        self.send("unsafe", success=False)
+        part.unlink()
+        os.link(outside, part)
+        self.send("unsafe", success=False)
+        self.assertEqual(outside.read_bytes(), b"a")
+        self.assertFalse((self.out / "unsafe").exists())
+
+    def test_retry_after_disconnect(self):
+        # Drop the first TCP connection after a short, unaligned prefix.
+        self.stop_receiver(self.server)
+        data = os.urandom(2 * MIB)
+        (self.root / "retry").write_bytes(data)
+        with socket.create_server((HOST, PORT)) as listener:
+            listener.settimeout(6)
+            proc = subprocess.Popen(self.command("retry"), cwd=self.root,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.addCleanup(proc.kill)
+            saved = b""
+            for attempt in range(2):
+                with listener.accept()[0] as peer:
+                    peer.settimeout(5)
+                    peer.sendall(b"\x01")
+                    header = exact(peer, 53)
+                    self.assertEqual(header[21:], hashlib.sha256(data).digest())
+                    self.assertEqual(exact(peer, header[12]), b"retry")
+                    peer.sendall(struct.pack("!BQ", 2, len(saved)))
+                    if not attempt:
+                        saved = exact(peer, 77777)
+                    else:
+                        saved += exact(peer, len(data)-len(saved))
+                        peer.sendall(b"\x05\x03")
+            log = proc.communicate(timeout=5)[0]
+        self.assertEqual(proc.returncode, 0, log)
+        self.assertEqual(saved, data)
+        self.assertIn("Retrying in 1 s", log)
+        self.assertIn("Sending from byte 77777", log)
+
+    def test_unreachable(self):
+        self.stop_receiver(self.server)
+        (self.root / "retry").touch()
+        log = self.send("retry", success=False)
+        self.assertEqual(re.findall(r"Retrying in (\d+) s", log), ["1", "2", "4"])
+        self.assertIn("resume", log)
+
     def test_no_space(self):
         with connect() as peer:
             self.assertEqual(request(peer, self.code, b"huge", b"", 2**60), 16)
