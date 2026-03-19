@@ -5,6 +5,8 @@
 #include <chrono>
 #include <iostream>
 #include <random>
+#include <mutex>
+#include <vector>
 
 static std::string sessionCode() {
     std::random_device random;
@@ -48,8 +50,29 @@ static bool matches(const Socket& peer, FILE* file, const Header& header) {
     return digest == header.digest;
 }
 
+// Keep only the active names under lock. Unrelated transfers run independently.
+class Destination {
+    inline static std::mutex mutex;
+    inline static std::vector<std::string> active;
+    std::string name;
+public:
+    explicit Destination(const std::string& name) : name(name) {
+        std::lock_guard<std::mutex> guard(mutex);
+        for (const auto& other : active)
+            if (sameDestination(name, other)) throw Status::inUse;
+        active.push_back(name);
+    }
+    ~Destination() {
+        std::lock_guard<std::mutex> guard(mutex);
+        active.erase(std::find(active.begin(), active.end(), name));
+    }
+    Destination(const Destination&) = delete;
+    Destination& operator=(const Destination&) = delete;
+};
+
 static void receiveFile(const Socket& peer, const Header& header, const Storage& storage) {
     const auto& name = header.name;
+    Destination reservation(name);
     if (auto existing = storage.existing(name)) {
         if (!matches(peer, existing.get(), header)) throw Status::conflict;
         reply(peer, Status::already);

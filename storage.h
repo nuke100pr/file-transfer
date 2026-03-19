@@ -31,3 +31,5 @@ public:
     void discard(const std::string& key) const;
     void publish(const std::string& key, const std::string& name) const;
 };
+
+bool sameDestination(const std::string& a, const std::string& b);

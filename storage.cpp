@@ -161,3 +161,11 @@ void Storage::publish(const std::string& key, const std::string& name) const {
     }
 }
 #endif
+
+bool sameDestination(const std::string& a, const std::string& b) {
+#ifdef _WIN32
+    return CompareStringOrdinal(fs::u8path(a).c_str(), -1, fs::u8path(b).c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+    return a == b;
+#endif
+}
