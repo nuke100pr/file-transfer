@@ -5,6 +5,9 @@
 #include <chrono>
 #include <iostream>
 #include <random>
+#include <thread>
+#include <condition_variable>
+#include <queue>
 #include <mutex>
 #include <vector>
 
@@ -132,17 +135,79 @@ static void handlePeer(const Socket& peer, const std::string& code, const Storag
     }
 }
 
+class Workers {
+    static constexpr size_t count = 4;
+    const std::string& code;
+    const Storage& storage;
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::queue<Socket> pending;
+    std::vector<std::thread> threads;
+    size_t admitted = 0;
+    bool stopping = false;
+
+    void work() {
+        std::unique_lock<std::mutex> lock(mutex);
+        while (true) {
+            ready.wait(lock, [&] { return stopping || !pending.empty(); });
+            if (stopping) return;
+            auto peer = std::move(pending.front());
+            pending.pop();
+            lock.unlock();
+            try {
+                handlePeer(peer, code, storage);
+            } catch (const NetworkError& error) {
+                logLine(error.what());
+            }
+            lock.lock();
+            --admitted;
+        }
+    }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stopping = true;
+        }
+        ready.notify_all();
+        for (auto& thread : threads) thread.join();
+    }
+public:
+    Workers(const std::string& code, const Storage& storage) : code(code), storage(storage) {
+        try {
+            for (size_t i = 0; i < count; ++i) threads.emplace_back(&Workers::work, this);
+        } catch (...) {
+            stop();
+            throw;
+        }
+    }
+    ~Workers() { stop(); }
+
+    bool admit(Socket& peer) {
+        std::lock_guard<std::mutex> lock(mutex);
+        // Count queued sockets as well as running jobs so a burst cannot exceed four.
+        if (admitted == count) return false;
+        pending.push(std::move(peer));
+        ++admitted;
+        ready.notify_one();
+        return true;
+    }
+};
+
 void receive() {
     auto listener = listenForFiles();
     Storage storage;
     auto code = sessionCode();
+    Workers workers(code, storage);
     instructions(code);
     while (true) {
         auto peer = acceptPeer(listener);
-        try {
-            handlePeer(peer, code, storage);
-        } catch (const NetworkError& error) {
-            logLine(error.what());
+        if (!workers.admit(peer)) {
+            try {
+                reply(peer, Status::busy);
+            } catch (const NetworkError& error) {
+                logLine(error.what());
+            }
         }
     }
 }
