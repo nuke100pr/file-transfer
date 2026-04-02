@@ -34,7 +34,8 @@ static void require(Status actual, Status expected) {
     if (actual != expected) throw std::runtime_error(reason(Status::badHeader));
 }
 
-static void upload(const std::string& ip, const std::string& code, const Header& header, FILE* input) {
+static void upload(const std::string& ip, const std::string& code, const Header& header,
+                   FILE* input, uint32_t limit) {
     auto peer = connectTo(ip);
     require(readReply(peer), Status::hello);
     checkPause();
@@ -54,11 +55,20 @@ static void upload(const std::string& ip, const std::string& code, const Header&
     if (offset == header.size) progress.update(offset);
     char buffer[chunkSize];
     uint64_t sent = 0;
+    auto start = Clock::now();
+    // Use smaller writes at low rates to stay well inside the receiver's idle timeout.
+    uint64_t rate = uint64_t(limit) * 1024;
+    uint64_t block = rate ? std::min<uint64_t>(chunkSize, rate / 4) : chunkSize;
     while (sent < header.size - offset) {
         checkPause();
-        int count = int(std::min<uint64_t>(chunkSize, header.size - offset - sent));
+        int count = int(std::min<uint64_t>(block, header.size - offset - sent));
         if (std::fread(buffer, 1, count, input) != size_t(count))
             throw std::runtime_error("Source changed or read failed. Check the file and retry.");
+        if (rate) {
+            // Absolute deadlines avoid accumulating scheduler delay on every chunk.
+            std::chrono::duration<double> due(double(sent + count) / rate);
+            waitUntil(start + std::chrono::duration_cast<Clock::duration>(due));
+        }
         peer.sendAll(buffer, count);
         sent += count;
         progress.update(offset + sent);
@@ -68,7 +78,7 @@ static void upload(const std::string& ip, const std::string& code, const Header&
     std::cout << "Verified and saved on receiver as " << header.name << std::endl;
 }
 
-void sendFile(const std::string& ip, const std::string& code, const fs::path& path) {
+void sendFile(const std::string& ip, const std::string& code, const fs::path& path, uint32_t limit) {
     if (!fs::is_regular_file(path))
         throw std::runtime_error("Missing or invalid file. Check the path to a regular file.");
     auto name = path.filename().u8string();
@@ -86,7 +96,7 @@ void sendFile(const std::string& ip, const std::string& code, const fs::path& pa
             throw std::runtime_error("Source changed. Wait for writes to finish and retry.");
         try {
             // Each connection negotiates its own offset. Sent bytes may still be in TCP buffers.
-            upload(ip, code, header, input.get());
+            upload(ip, code, header, input.get(), limit);
             return;
         } catch (const NetworkError& error) {
             checkPause();

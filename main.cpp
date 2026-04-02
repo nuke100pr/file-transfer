@@ -1,6 +1,7 @@
 #include "transfer.h"
 #include "protocol.h"
 #include <iostream>
+#include <charconv>
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
@@ -8,19 +9,30 @@
 
 namespace fs = std::filesystem;
 
+static uint32_t parseLimit(const std::string& text) {
+    uint32_t value = 0;
+    const char* end = text.data() + text.size();
+    auto result = std::from_chars(text.data(), end, value);
+    if (result.ec != std::errc{} || result.ptr != end || value == 0)
+        throw std::runtime_error("Invalid --limit-kib. Use a positive whole number up to 4294967295.");
+    return value;
+}
+
 static int run(const std::vector<std::string>& args) {
     Network network;
     if (args.size() == 2 && args[1] == "receive") {
         receive();
-    } else if (args.size() == 5 && args[1] == "send") {
+    } else if ((args.size() == 5 || (args.size() == 7 && args[5] == "--limit-kib")) &&
+               args[1] == "send") {
         if (!validAddress(args[2]))
             throw std::runtime_error("Invalid IPv4 address. Copy the receiver's address.");
         if (!validCode(args[3]))
             throw std::runtime_error("Invalid session code. Enter all eight digits.");
-        sendFile(args[2], args[3], fs::u8path(args[4]));
+        uint32_t limit = args.size() == 7 ? parseLimit(args[6]) : 0;
+        sendFile(args[2], args[3], fs::u8path(args[4]), limit);
     } else {
         std::cerr << "Usage: lanfile receive\n"
-                  << "       lanfile send IPv4 CODE FILE\n";
+                  << "       lanfile send IPv4 CODE FILE [--limit-kib N]\n";
         return args.size() == 2 && args[1] == "--help" ? 0 : 2;
     }
     return 0;
