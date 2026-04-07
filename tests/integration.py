@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import signal
 import struct
 import subprocess
 import tempfile
@@ -187,6 +188,64 @@ class Transfer(unittest.TestCase):
         log = self.send("retry", success=False)
         self.assertEqual(re.findall(r"Retrying in (\d+) s", log), ["1", "2", "4"])
         self.assertIn("resume", log)
+
+    def test_four_slots_and_duplicate_writer(self):
+        data = os.urandom(512)
+        peers = []
+        for i in range(4):
+            peer = connect()
+            self.addCleanup(peer.close)
+            peers.append(peer)
+            name = f"file{i}"
+            self.assertEqual(request(peer, self.code, name.encode(), data), 2)
+            self.assertEqual(exact(peer, 8), bytes(8))
+            peer.sendall(data[:32])
+            if i == 0:
+                (self.root / name).write_bytes(b"other contents")
+                self.assertIn("in use", self.send(name, success=False))
+        (self.root / "extra").touch()
+        self.assertIn("busy", self.send("extra", success=False))
+        for peer in peers:
+            peer.sendall(data[32:])
+        for i, peer in enumerate(peers):
+            self.assertEqual(exact(peer, 1), b"\x03")
+            self.assertEqual((self.out / f"file{i}").read_bytes(), data)
+
+    def test_invalid_arguments_and_port(self):
+        for value in ["0", "-1", "1e2", "+2", "2.3", "1x", "4294967296", ""]:
+            self.assertIn("Invalid --limit-kib", self.send("missing", "--limit-kib",
+                                                           value, success=False))
+        self.assertIn("Missing", self.send("missing", success=False))
+        r = subprocess.run([EXE, "receive"], cwd=self.root, capture_output=True, timeout=5)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(b"50505", r.stderr)
+        for ip, code in [("0.0.0.0", self.code), ("192.168.x", self.code), (HOST, "123")]:
+            r = subprocess.run([EXE, "send", ip, code, "x"], cwd=self.root,
+                               capture_output=True, timeout=5)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(b"Invalid", r.stderr)
+
+    @unittest.skipIf(os.name == "nt", "Uses POSIX SIGINT")
+    def test_pause_and_resume(self):
+        data = os.urandom(2 * MIB)
+        (self.root / "pause").write_bytes(data)
+        p = subprocess.Popen(self.command("pause", "--limit-kib", "1024"), cwd=self.root,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(p.kill)
+        for line in p.stdout:
+            if "MiB/s" in line:
+                p.send_signal(signal.SIGINT)
+                break
+        self.assertIn("Paused", p.communicate(timeout=4)[0])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse((self.out / "pause").exists())
+        time.sleep(.1)
+        offset = next(self.parts.iterdir()).stat().st_size
+        self.assertTrue(.4 * len(data) <= offset <= .65 * len(data))
+        log = self.send("pause")
+        self.assertIn(f"Sending from byte {offset}", log)
+        self.assertIn(f"Sent {len(data) - offset} bytes", log)
+        self.assertEqual((self.out / "pause").read_bytes(), data)
 
     def test_no_space(self):
         with connect() as peer:
