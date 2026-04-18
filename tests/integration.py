@@ -132,6 +132,21 @@ class Transfer(unittest.TestCase):
         self.assertIn("Sending from byte 0", self.send("broken"))
         self.assertEqual((self.out / "broken").read_bytes(), data)
 
+    def test_source_grows_during_send(self):
+        path = self.root / "growing"
+        path.write_bytes(os.urandom(512 * 1024))
+        p = subprocess.Popen(self.command("growing", "--limit-kib", "512"), cwd=self.root,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.addCleanup(p.kill)
+        for line in p.stdout:
+            if line.startswith("Sending from byte"):
+                with path.open("ab") as f:
+                    f.write(b"additional data")
+                break
+        self.assertIn("Source changed", p.communicate(timeout=4)[0])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse((self.out / "growing").exists())
+
     def test_changed_source(self):
         self.seed_partial("changed", b"abc", 1)
         (self.root / "changed").write_bytes(b"def")

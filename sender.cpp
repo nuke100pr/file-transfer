@@ -34,8 +34,22 @@ static void require(Status actual, Status expected) {
     if (actual != expected) throw std::runtime_error(reason(Status::badHeader));
 }
 
-static void upload(const std::string& ip, const std::string& code, const Header& header,
-                   FILE* input, uint32_t limit) {
+struct Source {
+    fs::path path;
+    fs::file_time_type modified;
+    Header header;
+    File input;
+
+    void checkUnchanged() const {
+        if (fs::file_size(path) != header.size || fs::last_write_time(path) != modified)
+            throw std::runtime_error("Source changed. Wait for writes to finish and retry.");
+    }
+};
+
+static void upload(const std::string& ip, const std::string& code, const Source& source,
+                   uint32_t limit) {
+    const auto& header = source.header;
+    FILE* input = source.input.get();
     auto peer = connectTo(ip);
     require(readReply(peer), Status::hello);
     checkPause();
@@ -69,6 +83,8 @@ static void upload(const std::string& ip, const std::string& code, const Header&
             std::chrono::duration<double> due(double(sent + count) / rate);
             waitUntil(start + std::chrono::duration_cast<Clock::duration>(due));
         }
+        // Catch edits to the already-sent prefix before the receiver can publish.
+        if (offset + sent + count == header.size) source.checkUnchanged();
         peer.sendAll(buffer, count);
         sent += count;
         progress.update(offset + sent);
@@ -90,13 +106,13 @@ void sendFile(const std::string& ip, const std::string& code, const fs::path& pa
     std::cout << "Preparing " << name << std::endl;
     auto input = openSource(path);
     Header header{name, size, hashFile(input.get(), checkPause)};
+    Source source{path, modified, header, std::move(input)};
     for (int attempt = 0; ; ++attempt) {
         checkPause();
-        if (fs::file_size(path) != size || fs::last_write_time(path) != modified)
-            throw std::runtime_error("Source changed. Wait for writes to finish and retry.");
+        source.checkUnchanged();
         try {
             // Each connection negotiates its own offset. Sent bytes may still be in TCP buffers.
-            upload(ip, code, header, input.get(), limit);
+            upload(ip, code, source, limit);
             return;
         } catch (const NetworkError& error) {
             checkPause();

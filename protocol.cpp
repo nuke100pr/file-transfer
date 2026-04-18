@@ -21,6 +21,8 @@ static uint64_t unpack(const uint8_t* bytes) {
 }
 
 void sendHeader(const Socket& peer, const Header& header, const std::string& code) {
+    if (!validCode(code) || !safeName(header.name) || header.size > maxSize)
+        throw Status::badHeader;
     uint8_t bytes[53 + maxName]{};
     std::memcpy(bytes, "LNF1", 4);
     std::memcpy(bytes + 4, code.data(), 8);
