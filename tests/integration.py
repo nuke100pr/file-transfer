@@ -11,7 +11,7 @@ import tempfile
 import time
 import unittest
 
-EXE = Path(os.environ.get("LANFILE", "./lanfile")).resolve()
+EXE = Path(os.environ.get("LANFILE", "./lanfile.exe" if os.name == "nt" else "./lanfile")).resolve()
 HOST = "127.0.0.1"
 PORT = 50505
 MIB = 1024 * 1024
@@ -87,6 +87,17 @@ class Transfer(unittest.TestCase):
             self.assertIn("conflict", self.send(name, success=False))
             self.assertEqual((self.out / name).read_bytes(), data)
         self.assertFalse(list(self.parts.iterdir()))
+
+    def test_stalled_peer(self):
+        with connect() as peer:
+            self.assertEqual(exact(peer, 1), b"\x01")
+            peer.settimeout(23)
+            peer.sendall(b"LNF")
+            started = time.monotonic()
+            self.assertEqual(peer.recv(1), b"")
+            self.assertGreater(time.monotonic() - started, 12)
+        (self.root / "after-timeout").touch()
+        self.assertIn("Verified and saved", self.send("after-timeout"))
 
     def test_header_rejection(self):
         for name in [b"", b"../escape", b"a\\b", b"/abs", b"..", b"CON.txt", b"Lpt1",
