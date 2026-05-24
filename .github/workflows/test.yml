@@ -1,0 +1,50 @@
+name: Native builds and loopback tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build with GCC and check SHA-256 vectors
+        run: |
+          ./build.sh
+          g++ -std=c++17 -O2 tests/checksum.cpp checksum.cpp -o "$RUNNER_TEMP/vectors"
+          "$RUNNER_TEMP/vectors"
+      - run: python3 tests/integration.py
+      - name: Verify the packaged executable
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          tar -C "$RUNNER_TEMP" -xzf dist/lanfile-linux-x86_64.tar.gz
+          LANFILE="$RUNNER_TEMP/lanfile" python3 tests/integration.py
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build with MSVC
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
+          call build.bat
+      - run: python tests/integration.py
+      - name: Verify the packaged executable
+        run: |
+          Expand-Archive dist/lanfile-windows-x86_64.zip "$env:RUNNER_TEMP/lanfile"
+          $env:LANFILE = "$env:RUNNER_TEMP/lanfile/lanfile.exe"
+          python tests/integration.py
