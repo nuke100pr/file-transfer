@@ -107,12 +107,23 @@ starting byte and the new byte count. Expect 20,971,520. Run
 Send a third time to show Already received. In a two-machine demo substitute
 the receiver's actual LAN address and run each hash command on its own machine.
 
+## Native GitHub Actions checks
+
+[Run 50286070902](https://github.com/nuke100pr/file-transfer/actions/runs/50286070902)
+passed for both the source builds and the executables extracted from the
+archives. The Ubuntu 22.04 job built with GCC, checked the SHA-256 vectors
+and ran all 15 integration tests on each Linux executable. The Windows
+Server 2022 job built with Visual Studio 2022, then exercised both the MSVC
+build and the packaged MinGW-w64 build. Twelve tests apply on Windows.
+The two Unix link fixtures and the POSIX Ctrl+C test are skipped there.
+Each job used one machine and its own loopback interface.
+
 ## Pending acceptance
 
 - Time the first transfer from extraction on two physical computers.
   Record the OS versions, elapsed setup time and whether it started within
   five minutes. Repeat both directions on Windows 10/11 and Ubuntu 22.04+.
-- Test native MSVC and Ubuntu builds and the downloaded executables.
+- Test on Windows desktop and Ubuntu using the downloaded executables.
   Compare each empty, random binary, spaced-name and >4 GiB pair via
   `Get-FileHash -Algorithm SHA256 "file path"` in PowerShell or
   `sha256sum "file path"` on Linux. Use a filesystem that allows large files.

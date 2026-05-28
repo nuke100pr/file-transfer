@@ -12,8 +12,8 @@ in plain text. Keep confidential files off this connection.
 
    | x86-64 target | Download | Test coverage |
    | --- | --- | --- |
-   | Ubuntu 22.04 or newer | [Linux executable](https://github.com/nuke100pr/file-transfer/raw/refs/heads/main/dist/lanfile-linux-x86_64.tar.gz) | Debian 13 loopback |
-   | Windows 10 or 11 | [Windows executable](https://github.com/nuke100pr/file-transfer/raw/refs/heads/main/dist/lanfile-windows-x86_64.zip) | MinGW-w64 build under Wine 10 |
+   | Ubuntu 22.04 or newer | [Linux executable](https://github.com/nuke100pr/file-transfer/raw/refs/heads/main/dist/lanfile-linux-x86_64.tar.gz) | Ubuntu 22.04 and Debian 13 loopback |
+   | Windows 10 or 11 | [Windows executable](https://github.com/nuke100pr/file-transfer/raw/refs/heads/main/dist/lanfile-windows-x86_64.zip) | Windows Server 2022 and Wine 10 loopback |
 
 2. On the **receiver**, run the command for your system.
 
@@ -39,9 +39,10 @@ in plain text. Keep confidential files off this connection.
    `received` under the receiver's working directory. The receiver stays
    open for more uploads until you press Ctrl+C.
 
-**Validation status** — These are test builds. Native Windows and Ubuntu
-checks, physical LAN transfers in both directions and the five-minute setup
-trial remain pending. See [testing and measurements](docs/TESTING.md) and
+**Validation status** — [Native CI passed](https://github.com/nuke100pr/file-transfer/actions/runs/50286070902)
+for source builds and both packaged executables. Physical LAN transfers
+between Windows 10/11 and Ubuntu, and the five-minute setup trial, remain
+pending. See [testing and measurements](docs/TESTING.md) and
 [archive checksums](dist/SHA256SUMS).
 
 ## Example run
